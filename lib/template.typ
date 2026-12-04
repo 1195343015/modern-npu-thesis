@@ -38,6 +38,7 @@
   acknowledgement: none,
   bibliography: auto,
   achievements-bibliography: auto,
+  achievements: none,
   appendix: none,
   scan-declaration: auto,
   design-summary: none,
@@ -161,15 +162,24 @@
     )[#acknowledgement]
   }
 
-  if graduate and achievements-bibliography != none {
+  // 成果页：手动模式与 bib 模式二选一。传入 achievements 即手动模式：
+  // 条目原样输出、从 [1] 连续编号；否则读取 achievements.bib 走 bib 模式。
+  if graduate and (achievements != none or achievements-bibliography != none) {
     backmatter-page(
       "academic-achievements",
       english-writing: english-writing,
     )[
-      #gb7714-bibliography(
-        bib-content: read(default-achievements-bibliography()),
-        label: "achievements",
-      )
+      #if achievements != none {
+        gb7714-bibliography(
+          manual-items: achievements,
+          label: "achievements",
+        )
+      } else {
+        gb7714-bibliography(
+          bib-content: read(default-achievements-bibliography()),
+          label: "achievements",
+        )
+      }
     ]
   }
 
