@@ -15,6 +15,10 @@
 #import "authors.typ": format-author-intext
 #import "renderers/mod.typ": render-entry, resolve-entry-type
 
+// `gb7714-bibliography` 的参数 `label` 会遮蔽内建 label() 函数，
+// 在模块级保留一个不受遮蔽的引用供函数体内使用。
+#let _make-label = label
+
 /// 初始化 GB/T 7714 双语参考文献系统（内部实现）
 ///
 /// - bib-content: BibTeX 文件内容
@@ -514,17 +518,24 @@
 /// - bib-content: 要渲染的 BibTeX 内容。缺省时使用 `init-gb7714` 注册的文献库
 ///   （即正文 `@key` 所依据的那份），并按引用情况编号；传入时渲染该文献库的全部
 ///   条目、从 `[1]` 重新编号，且不影响前者 —— 用于成果页等第二张文献表。
+/// - manual-items: 手动条目列表：content 数组（元素为一条成果的完整著录文本，
+///   也接受字符串），传入单个 content 时自动视为单条。条目不经 BibTeX 解析、
+///   原样渲染，按数组顺序从 `[1]` 连续编号 —— 用于专利、获奖、项目等不便写入
+///   .bib 的成果；编号、label 命名空间与 `full-control` 分发均与独立表一致，
+///   且固定顺序编号（内置排版下不受 author-date 制影响）。
+///   与 `bib-content` 互斥，同时传入将报错。
 /// - title: 参考文献标题
 ///   - `auto`（默认）：根据正文语言自动选择（"参考文献" 或 "References"），一级标题
 ///   - `none`：不显示标题
 ///   - 自定义内容：直接显示（可传入 `heading(level: 2)[...]` 控制级别）
 /// - full: 是否显示所有参考文献（即使未被引用），默认 false；
-///   传入 `bib-content` 时该表本就全量渲染，此参数被忽略
+///   传入 `bib-content` 或 `manual-items` 时该表本就全量渲染，此参数被忽略
 /// - title 与 full-control 的取值优先级：本次调用显式传参 > `init-gb7714` 注册的
 ///   `bib-title` / `bib-full-control` > 内置行为（`title: auto` 按语言生成标题、
 ///   `full-control` 用内置排版）。
 /// - label: 独立表的 label 命名空间（默认 `gb7714-sec`），避免与主表
-///   `gb7714-ref-*` 及其它独立表冲突；仅在使用 `bib-content` 时生效
+///   `gb7714-ref-*` 及其它独立表冲突；仅在使用 `bib-content` 或
+///   `manual-items` 时生效
 /// - full-control: 完全控制渲染的回调函数，签名 `(entries) => content`
 ///
 /// 使用方法：
@@ -534,6 +545,10 @@
 /// #gb7714-bibliography(title: heading(level: 2)[参考文献])   // 自定义标题
 /// #gb7714-bibliography(bib-content: read("pubs.bib"),       // 独立第二张表
 ///                      label: "pubs", title: none)
+/// #gb7714-bibliography(manual-items: (                      // 手动条目表
+///   [航小天. 示例学术论文[J]. 示例期刊, 2026, 1(1): 1-10.],
+///   [航小天. 一种示例装置: 中国, CN202610000000.0[P]. 2026-01-01.],
+/// ), label: "achievements", title: none)
 /// #gb7714-bibliography(full-control: entries => {
 ///   for e in entries [
 ///     [#e.order]#h(0.5em)#e.rendered
@@ -543,6 +558,7 @@
 /// ```
 #let gb7714-bibliography(
   bib-content: none,
+  manual-items: none,
   title: auto,
   full: false,
   label: none,
@@ -571,7 +587,47 @@
       full-control
     }
 
-    if bib-content == none {
+    // 手动条目：单个 content/字符串自动包成单条数组
+    let items = if manual-items == none {
+      none
+    } else if type(manual-items) in (content, str) {
+      (manual-items,)
+    } else {
+      manual-items
+    }
+    if items != none and bib-content != none {
+      panic("gb7714-bibliography: `manual-items` 与 `bib-content` 互斥，不能同时传入")
+    }
+
+    if items != none {
+      // 手动条目表：条目原样渲染、按数组顺序从 [1] 编号。记录形状与
+      // _build-entry-record 同构，full-control 回调无法区分数据来源，
+      // 故自定义渲染器对三种表一视同仁。
+      let ns = if label != none { str(label) } else { "gb7714-sec" }
+      let entries = items.enumerate().map(((i, item)) => {
+        let ref-label = _make-label(ns + "-manual-" + str(i + 1))
+        (
+          key: "manual-" + str(i + 1),
+          order: i + 1,
+          year-suffix: "",
+          lang: "zh",
+          entry-type: "manual",
+          raw-entry-type: "manual",
+          fields: (:),
+          parsed-names: (:),
+          rendered: item,
+          ref-label: ref-label,
+          labeled-rendered: [#item #ref-label],
+        )
+      })
+      // 手动表固定顺序编号：内置排版下不受 author-date 制影响（该分支不输出编号）
+      _render-entry-list(
+        entries,
+        title: resolved-title,
+        style: "numeric",
+        full-control: resolved-control,
+      )
+    } else if bib-content == none {
       // 主表：数据来自 init-gb7714 注册的文献库
       let entries = if full {
         get-all-entries(config: current-config)
